@@ -1,0 +1,24 @@
+# TLS reverse proxy for CAD MVP
+# Enable with: docker compose -f docker-compose.prod.yml --profile tls up -d
+#
+# Set CAD_DOMAIN in the environment or edit the site address below.
+# Point PUBLIC_WS_URL / PUBLIC_GATEWAY_HTTP / CORS_ORIGIN at this domain.
+
+{$CAD_DOMAIN:localhost} {
+	encode gzip
+
+	# Gateway REST + WebSocket
+	@api path /api/* /ws /healthz /readyz
+	handle @api {
+		reverse_proxy gateway:3001
+	}
+
+	# Astro UI
+	handle {
+		reverse_proxy web:4321
+	}
+
+	log {
+		output stdout
+	}
+}

@@ -1,0 +1,74 @@
+services:
+  # Dev/infra: Redis + Postgres only.
+  # Full prod stack (all app services + migrate + optional TLS):
+  #   docker compose -f docker-compose.prod.yml up -d --build
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+    restart: unless-stopped
+
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: cad
+      POSTGRES_PASSWORD: cad
+      POSTGRES_DB: cad
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./migrations:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U cad -d cad"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+    restart: unless-stopped
+
+  # Optional: uncomment after `pnpm build` to run all app services in Docker.
+  # For local stage-1 demo, prefer `pnpm dev:*` against redis/postgres only.
+  #
+  # parser-core:
+  #   build:
+  #     context: .
+  #     dockerfile: apps/parser-core/Dockerfile
+  #   env_file: .env
+  #   depends_on:
+  #     redis:
+  #       condition: service_healthy
+  #   restart: unless-stopped
+  #
+  # gateway:
+  #   build:
+  #     context: .
+  #     dockerfile: apps/gateway/Dockerfile
+  #   env_file: .env
+  #   ports:
+  #     - "3001:3001"
+  #   depends_on:
+  #     redis:
+  #       condition: service_healthy
+  #   restart: unless-stopped
+  #
+  # web:
+  #   build:
+  #     context: .
+  #     dockerfile: apps/web/Dockerfile
+  #   env_file: .env
+  #   ports:
+  #     - "4321:4321"
+  #   depends_on:
+  #     - gateway
+  #   restart: unless-stopped
+
+volumes:
+  redis_data:
+  postgres_data:

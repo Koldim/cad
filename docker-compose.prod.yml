@@ -1,0 +1,256 @@
+# Production stack: redis, postgres, parser, balance/wallet/gas/outcome workers, gateway, web, caddy
+# Usage:
+#   cp .env.example .env   # set MASTER_KEY, passwords, PUBLIC_* for your domain
+#   docker compose -f docker-compose.prod.yml --profile tls up -d --build
+#   docker compose -f docker-compose.prod.yml exec gateway node /app/scripts/migrate.mjs
+#   docker compose -f docker-compose.prod.yml --profile backup run --rm backup
+#
+# Dev/infra-only (redis+postgres): docker compose up -d
+
+name: cad-prod
+
+services:
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes", "--save", "60", "1000"]
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+    networks: [cad]
+
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-cad}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-cad}
+      POSTGRES_DB: ${POSTGRES_DB:-cad}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./migrations:/docker-entrypoint-initdb.d:ro
+      - ./scripts/backup-postgres.sh:/usr/local/bin/cad-backup:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER:-cad} -d $${POSTGRES_DB:-cad}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+    networks: [cad]
+
+  migrate:
+    build:
+      context: .
+      dockerfile: apps/gateway/Dockerfile
+    env_file: .env
+    environment:
+      DATABASE_URL: ${DATABASE_URL:-postgres://cad:cad@postgres:5432/cad}
+    volumes:
+      - ./scripts/migrate.mjs:/app/scripts/migrate.mjs:ro
+      - ./migrations:/app/migrations:ro
+    working_dir: /app
+    command: ["node", "scripts/migrate.mjs"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+    networks: [cad]
+
+  parser:
+    build:
+      context: .
+      dockerfile: apps/parser-core/Dockerfile
+    env_file: .env
+    environment:
+      REDIS_URL: redis://redis:6379
+      PARSER_MODE: ${PARSER_MODE:-mock}
+      PARSER_HEALTH_PORT: "3010"
+    depends_on:
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:3010/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 10s
+      timeout: 3s
+      retries: 8
+      start_period: 20s
+    restart: unless-stopped
+    networks: [cad]
+
+  balance-worker:
+    build:
+      context: .
+      dockerfile: apps/balance-worker/Dockerfile
+    env_file: .env
+    environment:
+      REDIS_URL: redis://redis:6379
+      DATABASE_URL: ${DATABASE_URL:-postgres://cad:cad@postgres:5432/cad}
+      BALANCE_MODE: ${BALANCE_MODE:-mock}
+      BALANCE_WORKER_HEALTH_PORT: "3011"
+      # W0/W1 private WS Bybit+OKX (live write + REST safety 45s)
+      BALANCE_WS_SHADOW: ${BALANCE_WS_SHADOW:-true}
+      BALANCE_WS_LIVE: ${BALANCE_WS_LIVE:-true}
+      BALANCE_REST_SNAPSHOT_MS: ${BALANCE_REST_SNAPSHOT_MS:-45000}
+    depends_on:
+      redis:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    restart: unless-stopped
+    networks: [cad]
+
+  gas-worker:
+    build:
+      context: .
+      dockerfile: apps/gas-worker/Dockerfile
+    env_file: .env
+    environment:
+      REDIS_URL: redis://redis:6379
+      GAS_MODE: ${GAS_MODE:-mock}
+      GAS_WORKER_HEALTH_PORT: "3012"
+    depends_on:
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+    networks: [cad]
+
+  wallet-worker:
+    build:
+      context: .
+      dockerfile: apps/wallet-worker/Dockerfile
+    env_file: .env
+    environment:
+      REDIS_URL: redis://redis:6379
+      DATABASE_URL: ${DATABASE_URL:-postgres://cad:cad@postgres:5432/cad}
+      WALLET_MODE: ${WALLET_MODE:-auto}
+      WALLET_WORKER_HEALTH_PORT: "3013"
+    depends_on:
+      redis:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    restart: unless-stopped
+    networks: [cad]
+
+  outcome-worker:
+    build:
+      context: .
+      dockerfile: apps/outcome-worker/Dockerfile
+    env_file: .env
+    environment:
+      REDIS_URL: redis://redis:6379
+      DATABASE_URL: ${DATABASE_URL:-postgres://cad:cad@postgres:5432/cad}
+      OUTCOME_WORKER_HEALTH_PORT: "3014"
+    depends_on:
+      redis:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    restart: unless-stopped
+    networks: [cad]
+
+  gateway:
+    build:
+      context: .
+      dockerfile: apps/gateway/Dockerfile
+    env_file: .env
+    environment:
+      REDIS_URL: redis://redis:6379
+      DATABASE_URL: ${DATABASE_URL:-postgres://cad:cad@postgres:5432/cad}
+      GATEWAY_HOST: 0.0.0.0
+      GATEWAY_PORT: "3001"
+      CORS_ORIGIN: ${CORS_ORIGIN:-http://localhost:4321}
+    volumes:
+      - ./scripts/prune-retention.mjs:/app/scripts/prune-retention.mjs:ro
+    depends_on:
+      redis:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    ports:
+      - "${GATEWAY_PUBLISH_PORT:-3001}:3001"
+    restart: unless-stopped
+    networks: [cad]
+
+  web:
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+      args:
+        PUBLIC_WS_URL: ${PUBLIC_WS_URL:-ws://localhost:3001/ws}
+        PUBLIC_GATEWAY_HTTP: ${PUBLIC_GATEWAY_HTTP:-http://localhost:3001}
+    environment:
+      HOST: 0.0.0.0
+      PORT: "4321"
+    depends_on:
+      - gateway
+    ports:
+      - "${WEB_PUBLISH_PORT:-4321}:4321"
+    restart: unless-stopped
+    networks: [cad]
+
+  caddy:
+    image: caddy:2-alpine
+    profiles: ["tls"]
+    environment:
+      CAD_DOMAIN: ${CAD_DOMAIN:-localhost}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - web
+      - gateway
+    restart: unless-stopped
+    networks: [cad]
+
+  # Optional one-shot DB backup (profile: backup)
+  backup:
+    image: postgres:16-alpine
+    profiles: ["backup"]
+    env_file: .env
+    environment:
+      PGPASSWORD: ${POSTGRES_PASSWORD:-cad}
+      POSTGRES_HOST: postgres
+      POSTGRES_USER: ${POSTGRES_USER:-cad}
+      POSTGRES_DB: ${POSTGRES_DB:-cad}
+      BACKUP_DIR: /backups
+    volumes:
+      - ./backups:/backups
+      - ./scripts/backup-postgres.sh:/backup.sh:ro
+    working_dir: /backups
+    entrypoint: ["/bin/sh", "/backup.sh"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks: [cad]
+
+networks:
+  cad:
+    driver: bridge
+
+volumes:
+  redis_data:
+  postgres_data:
+  caddy_data:
+  caddy_config:

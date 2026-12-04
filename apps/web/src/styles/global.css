@@ -1,0 +1,76 @@
+:root {
+  --bg: #0a0c0f;
+  --bg-elev: #0e1218;
+  --panel: #12161c;
+  --panel-2: #171c24;
+  --panel-3: #1c222c;
+  --border: #262c36;
+  --border-strong: #343b48;
+  --text: #e6edf5;
+  --muted: #8a93a3;
+  --muted-2: #6b7382;
+  --green: #0ecb81;
+  --green-dim: rgba(14, 203, 129, 0.14);
+  --red: #f6465d;
+  --red-dim: rgba(246, 70, 93, 0.14);
+  --amber: #f0b90b;
+  --amber-dim: rgba(240, 185, 11, 0.12);
+  --cyan: #1cd6d6;
+  --font: "IBM Plex Sans", "Segoe UI", sans-serif;
+  --mono: "IBM Plex Mono", "SF Mono", ui-monospace, monospace;
+  --row-h: 40px;
+  --card-h: 128px;
+  --scroll-thumb: #3a4250;
+  --scroll-thumb-hover: #525c6e;
+  --scroll-track: #0e1218;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  /* Solid base — no top-band gradient seam over tech-bg */
+  background: #080c12;
+  color: var(--text);
+  font-family: var(--font);
+  -webkit-font-smoothing: antialiased;
+}
+
+button {
+  font: inherit;
+}
+
+/* Dark terminal scrollbars */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--scroll-thumb) var(--scroll-track);
+}
+
+*::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+*::-webkit-scrollbar-track {
+  background: var(--scroll-track);
+  border-radius: 4px;
+}
+
+*::-webkit-scrollbar-thumb {
+  background: var(--scroll-thumb);
+  border-radius: 4px;
+  border: 2px solid var(--scroll-track);
+}
+
+*::-webkit-scrollbar-thumb:hover {
+  background: var(--scroll-thumb-hover);
+}
+
+*::-webkit-scrollbar-corner {
+  background: var(--scroll-track);
+}

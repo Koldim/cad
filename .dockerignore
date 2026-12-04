@@ -1,0 +1,21 @@
+# CAD monorepo — keep images lean
+node_modules
+**/node_modules
+**/dist
+.git
+.cursor
+.env
+.env.*
+!.env.example
+*.md
+!README.md
+media
+/cursor
+**/*.mp4
+**/*.webp
+**/*.png
+apps/web/dist
+apps/web/.astro
+coverage
+tmp
+.turbo
